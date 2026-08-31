@@ -1,0 +1,15 @@
+# Caddy reverse proxy: HTTPS + Basic Auth in front of AI Data Analyst
+# - Let's Encrypt certificate is obtained and auto-renewed automatically
+# - Replace __PASTE_HASH__ with the output of:
+#     docker run --rm caddy:2-alpine caddy hash-password --plaintext 'YourStrongPassword'
+# - This file (with your hash) stays local; only Caddyfile.example is in git.
+ai.data-analyst.sadablabs.qzz.io {
+	basic_auth {
+		admin __PASTE_HASH__
+	}
+
+	reverse_proxy app:3000 {
+		# SSE streaming: flush immediately so live analysis events reach the browser
+		flush_interval -1
+	}
+}

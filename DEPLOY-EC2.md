@@ -74,27 +74,34 @@ Then in your browser: **http://\<PUBLIC_IP\>:3000**
 - Ask a question, e.g. *"Summarize the key trends in this data."*
 - You should see live tool calls, then the interactive report. **This first run is the acceptance test** (it exercises the Gemini Managed Agents preview API with your key).
 
-## Step 6 — (Recommended) HTTPS + Basic Auth with Caddy
-The app has **no built-in auth** — never expose port 3000 publicly without a guard.
+## Step 6 — HTTPS + Basic Auth via Caddy (domain)
+Caddy is already enabled in `docker-compose.yml`; the domain lives in `Caddyfile.example`.
+The app has **no built-in auth** — the Basic Auth below is your guard.
 
 ```bash
-# 1) generate a password hash
+# 1) create your local Caddyfile from the template
+cp Caddyfile.example Caddyfile
+
+# 2) generate a bcrypt hash for your password (edit the password first!)
 docker run --rm caddy:2-alpine caddy hash-password --plaintext 'YourStrongPassword'
-# → prints e.g.  admin:$2a$14$abcdefghijklmnop...
-# 2) save it (file must be named htpasswd)
-echo 'admin:$2a$14$abcdefg...' > htpasswd
+# → prints a  $2a$14$...  hash
 
-# 3) point the Caddyfile at your domain (or keep the IP for HTTP)
-nano Caddyfile     # replace YOUR_DOMAIN_OR_IP
+# 3) put the hash into the Caddyfile (replace __PASTE_HASH__)
+sed -i "s/__PASTE_HASH__/PASTE_THE_HASH_HERE/" Caddyfile
+#    (or: nano Caddyfile)
 
-# 4) uncomment the caddy service + its volumes in docker-compose.yml,
-#    and remove "3000:3000" from the app service ports.
-# 5) security group: allow 80 + 443, remove 3000.
-
-docker compose up -d --build
+# 4) start / restart and watch it get its certificate
+docker compose up -d
+docker compose logs -f caddy     # wait for "certificate obtained" / "Serving HTTPS"
 ```
-- With a **domain** → Caddy auto-obtains/renews Let's Encrypt certs → https://yourdomain
-- With a **bare IP** → you'll stay on HTTP (TLS needs a domain); Basic Auth still applies.
+
+Security group: allow **80 + 443** (Caddy), remove **3000** (the app is then
+reachable only on the internal Docker network).
+
+- The local `Caddyfile` (containing your hash) is gitignored — it never goes to GitHub.
+- Test: `curl -I https://ai.data-analyst.sadablabs.qzz.io` → `401` (auth gate working);
+  add `-u admin:YourStrongPassword` → `200`.
+- Change password later: regenerate the hash, re-run step 3, then `docker compose restart caddy`.
 
 ## Day-to-day operations
 ```bash

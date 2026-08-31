@@ -1,7 +1,7 @@
 # Caddy reverse proxy: HTTPS + Basic Auth in front of AI Data Analyst
-# Replace YOUR_DOMAIN_OR_IP with your domain (lets Caddy auto-issue TLS certs)
-# or keep the instance's public IP (HTTP only in that case).
-YOUR_DOMAIN_OR_IP:80 {
+# HTTPS cert (Let's Encrypt) is obtained and auto-renewed automatically —
+# requires the DNS A record for this domain to point at the instance.
+ai.data-analyst.sadablabs.qzz.io {
 	basic_auth {
 		http_auth_file /etc/caddy/htpasswd
 		respond "Unauthorized" 401

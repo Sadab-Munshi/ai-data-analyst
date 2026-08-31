@@ -25,13 +25,24 @@ ssh ubuntu@<PUBLIC_IP>
 # sanity: docker + compose v2
 docker --version && docker compose version
 
-# 2 GiB RAM is tight during the image build → add 4 GB swap
-sudo fallocate -l 4G /swapfile
+# 2 GiB RAM is tight during the image build → add swap, sized to free disk space.
+# NOTE: on an 8 GiB root volume the OS+Docker baseline is ~5.3 GB, so a 4 GB
+# swapfile often does NOT fit. The block below picks 1 or 2 GB automatically.
+# Also: if `df -h /` shows ~6.7 GB instead of ~7.7 GB, the filesystem was not
+# extended to the full volume — run this first (safe no-op if already full size):
+#   sudo growpart /dev/xvda 1 && sudo resize2fs /dev/xvda1
+#   (use /dev/nvme0n1 / /dev/nvme0n1p1 if lsblk shows nvme instead of xvda)
+
+sudo apt-get clean
+AVAIL_GB=$(df --output=avail -k / | tail -1 | awk '{print int($1/1024/1024)}')
+echo "Free space: ${AVAIL_GB} GB"
+if [ "$AVAIL_GB" -ge 2 ]; then SWAP_GB=2; else SWAP_GB=1; fi
+sudo fallocate -l ${SWAP_GB}G /swapfile
 sudo chmod 600 /swapfile
 sudo mkswap /swapfile
 sudo swapon /swapfile
-echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
-free -h          # confirm Swap: 3.9G
+grep -q swapfile /etc/fstab || echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+free -h          # confirm Swap is active
 ```
 
 ## Step 3 — Clone (that's it — Docker files are already inside)

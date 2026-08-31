@@ -1,0 +1,118 @@
+# DEPLOY ON EC2 — AI Data Analyst
+**Instance:** t3.small (2 vCPU / 2 GiB) · Ubuntu 24.04 · eu-north-1 · 8 GiB · Docker installed
+
+Everything below is one SSH session from start to finish. ⏱ ~15 minutes (most of it the Docker build).
+
+> The Docker files (`Dockerfile`, `docker-compose.yml`, `.env.example`, `Caddyfile`)
+> **live in this repo** — you only ever need `git clone`. No uploading anything.
+
+---
+
+## Step 1 — Security group (AWS Console)
+On the instance's security group, Inbound rules:
+
+| Port | Purpose | Allowed from |
+|---|---|---|
+| 22 (SSH) | admin | your IP (or keep as-is) |
+| **3000 (TCP)** | **app (test phase)** | **your IP only** (recommended) or 0.0.0.0/0 temporarily |
+
+> If you enable the Caddy option (Step 6): add **80** and **443** from 0.0.0.0/0, then **remove** 3000.
+
+## Step 2 — SSH in, sanity checks, add swap (recommended)
+```bash
+ssh ubuntu@<PUBLIC_IP>
+
+# sanity: docker + compose v2
+docker --version && docker compose version
+
+# 2 GiB RAM is tight during the image build → add 4 GB swap
+sudo fallocate -l 4G /swapfile
+sudo chmod 600 /swapfile
+sudo mkswap /swapfile
+sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+free -h          # confirm Swap: 3.9G
+```
+
+## Step 3 — Clone (that's it — Docker files are already inside)
+```bash
+cd ~
+git clone https://github.com/Sadab-Munshi/ai-data-analyst.git
+cd ai-data-analyst
+cp .env.example .env
+nano .env            # paste your key:  GEMINI_API_KEY=AIza...
+```
+
+## Step 4 — Build & start
+```bash
+docker compose up -d --build
+```
+First build on t3.small: **~3–6 minutes**. Watch it:
+```bash
+docker compose logs -f app
+```
+Expect: `Server running on http://localhost:3000`
+
+## Step 5 — Verify ✅
+```bash
+curl -s http://localhost:3000/api/health     # → {"status":"ok"}
+docker compose ps                            # app: healthy (after ~15 s)
+```
+Then in your browser: **http://\<PUBLIC_IP\>:3000**
+- Upload a small CSV (**≤ 1 MB**)
+- Ask a question, e.g. *"Summarize the key trends in this data."*
+- You should see live tool calls, then the interactive report. **This first run is the acceptance test** (it exercises the Gemini Managed Agents preview API with your key).
+
+## Step 6 — (Recommended) HTTPS + Basic Auth with Caddy
+The app has **no built-in auth** — never expose port 3000 publicly without a guard.
+
+```bash
+# 1) generate a password hash
+docker run --rm caddy:2-alpine caddy hash-password --plaintext 'YourStrongPassword'
+# → prints e.g.  admin:$2a$14$abcdefghijklmnop...
+# 2) save it (file must be named htpasswd)
+echo 'admin:$2a$14$abcdefg...' > htpasswd
+
+# 3) point the Caddyfile at your domain (or keep the IP for HTTP)
+nano Caddyfile     # replace YOUR_DOMAIN_OR_IP
+
+# 4) uncomment the caddy service + its volumes in docker-compose.yml,
+#    and remove "3000:3000" from the app service ports.
+# 5) security group: allow 80 + 443, remove 3000.
+
+docker compose up -d --build
+```
+- With a **domain** → Caddy auto-obtains/renews Let's Encrypt certs → https://yourdomain
+- With a **bare IP** → you'll stay on HTTP (TLS needs a domain); Basic Auth still applies.
+
+## Day-to-day operations
+```bash
+cd ~/ai-data-analyst
+
+docker compose logs -f app          # live logs
+docker compose restart app          # restart
+git pull && docker compose up -d --build    # deploy updates
+docker system df                    # disk usage of Docker
+sudo df -h /                        # root volume
+```
+**Back up generated charts/reports** (stored in the `ai-data-analyst_output_data` volume):
+```bash
+docker run --rm -v ai-data-analyst_output_data:/data alpine tar czf - -C /data . \
+  > ~/outputs-backup-$(date +%F).tgz
+```
+
+## Troubleshooting
+| Symptom | Cause / fix |
+|---|---|
+| `400 API key not valid` on analyze | wrong/expired key → paste a fresh one into `.env`, `docker compose up -d` |
+| 403 / "agent" error on analyze | your key can't access the preview agent → create a new AI Studio key and retry |
+| Analysis stalls, then stream dies | a reverse proxy cutting long SSE → with Caddy this is handled; with nginx set `proxy_read_timeout 600s` |
+| Build OOM-killed on the instance | swap not active (`free -h`), or build on a bigger machine and `docker load` the image |
+| Port 3000 already in use | container auto-increments to 3001 — kill the conflicting process instead |
+| "File exceeds the 1MB inline limit" | by design — GCS-URI uploads don't work outside GCP; keep CSVs ≤ 1 MB |
+| Disk filling up | `docker system prune -af`; old `output/` artifacts auto-delete after 24 h |
+| `docker compose` not found | install compose plugin: `sudo apt install -y docker-compose-plugin` |
+
+## Security reminder
+If you ever ran with port 3000 open to the world **without** auth: rotate the `GEMINI_API_KEY` afterwards and enable the Caddy/Basic-Auth setup.
+Never commit `.env` (it's in `.gitignore`) — only `.env.example` goes to GitHub.

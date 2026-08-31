@@ -24,3 +24,7 @@ dist-ssr
 *.sw?
 service-account.json
 
+
+# deployment artifacts
+.env
+output/

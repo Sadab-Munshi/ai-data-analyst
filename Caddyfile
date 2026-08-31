@@ -1,0 +1,14 @@
+# Caddy reverse proxy: HTTPS + Basic Auth in front of AI Data Analyst
+# Replace YOUR_DOMAIN_OR_IP with your domain (lets Caddy auto-issue TLS certs)
+# or keep the instance's public IP (HTTP only in that case).
+YOUR_DOMAIN_OR_IP:80 {
+	basic_auth {
+		http_auth_file /etc/caddy/htpasswd
+		respond "Unauthorized" 401
+	}
+
+	reverse_proxy app:3000 {
+		# SSE streaming: flush immediately so live analysis events reach the browser
+		flush_interval -1
+	}
+}

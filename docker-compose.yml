@@ -1,0 +1,53 @@
+name: ai-data-analyst
+
+services:
+  app:
+    build: .
+    image: ai-data-analyst:latest
+    container_name: ai-data-analyst
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      GEMINI_API_KEY: ${GEMINI_API_KEY}
+      # Optional: per-day analysis cap (app default is effectively unlimited)
+      # DAILY_QUOTA_LIMIT: "10"
+    volumes:
+      # Named volume => Docker initializes it with the image's ownership,
+      # so the non-root "app" user can write charts/reports safely.
+      - output_data:/app/output
+    mem_limit: 1712m   # stay safely under the 2 GiB t3.small
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ────────────────────────────────────────────────────────────
+  # OPTIONAL: HTTPS + Basic Auth (recommended for public access)
+  # 1) cp Caddyfile . ; fill in YOUR_DOMAIN_OR_IP
+  # 2) docker run --rm caddy:2-alpine caddy hash-password --plaintext 'YourStrongPassword'
+  # 3) put the result as  admin:<hash>  in a file ./htpasswd
+  # 4) uncomment the service below, open 80/443 in the security group,
+  #    then remove port 3000 from the published ports above.
+  # ────────────────────────────────────────────────────────────
+  # caddy:
+  #   image: caddy:2-alpine
+  #   container_name: caddy
+  #   restart: unless-stopped
+  #   ports:
+  #     - "80:80"
+  #     - "443:443"
+  #   volumes:
+  #     - ./Caddyfile:/etc/caddy/Caddyfile:ro
+  #     - ./htpasswd:/etc/caddy/htpasswd:ro
+  #     - caddy_data:/data
+  #     - caddy_config:/config
+  #   depends_on:
+  #     - app
+
+volumes:
+  output_data:
+  # caddy_data:
+  # caddy_config:

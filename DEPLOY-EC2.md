@@ -109,7 +109,7 @@ cd ~/ai-data-analyst
 
 docker compose logs -f app          # live logs
 docker compose restart app          # restart
-git pull && docker compose up -d --build    # deploy updates
+git pull && docker builder prune -af -q && docker compose up -d --build    # deploy updates (prune build cache FIRST — the 8 GiB disk can't hold old + new image + cache at once)
 docker system df                    # disk usage of Docker
 sudo df -h /                        # root volume
 ```

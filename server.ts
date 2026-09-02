@@ -496,7 +496,7 @@ EXECUTE IMMEDIATELY:
 - If the data cannot answer the question or analysis fails, write data/analysis/limitations.csv with columns limitation, detail, and required_data.
 - ALWAYS finish the same code_execution call by running:
  python3 /.agents/skills/reporting/scripts/build_report.py --workspace ./workspace --question "${question.replace(/"/g, '\\"')}" --dataset-name "${effectiveDatasetName.replace(/"/g, '\\"')}"
-- After the tool output contains "Report saved", return one short sentence and make no more tool calls.`;
+- After the tool output contains "Report saved", make no more tool calls. Your final message MUST be exactly: one short sentence, then the COMPLETE contents of ./workspace/data/report.json as a single fenced json code block. The dashboard relies on this inline copy — never abbreviate or omit fields.`;
     } else {
       const fileNames = uploadedFiles.map((f) => f.name).join(", ");
       const dataSourceInstructions = `The user provided ${uploadedFiles.length} CSV file(s). ${gcsInstructions} The files will be located at /.agents/data/. Copy them all into ./workspace/data/ before profiling: \`cp /.agents/data/*.csv ./workspace/data/\`. Provided file(s): ${fileNames}.`;
@@ -514,7 +514,7 @@ ${question}
 
 WORKFLOW REQUIREMENT:
 You MUST follow this workflow in order. Keep the run short: use one Python script for profiling and one Python script for the requested analysis instead of creating many exploratory scripts. You MUST NOT finish your response until all steps are completed and 'build_report.py' prints that report.json was saved.
-HARD LIMIT: You have at most 10 code-execution calls for the entire run. Use one setup call, one combined profiling call, one combined analysis call, up to three chart calls, and one report call. Do not run ad hoc inspection, describe, correlation, validation, package-check, or report-preview commands. Put required calculations into the two scripts. Once build_report.py prints "Report saved", immediately conclude without another tool call.
+HARD LIMIT: You have at most 10 code-execution calls for the entire run. Use one setup call, one combined profiling call, one combined analysis call, up to three chart calls, and one report call. Do not run ad hoc inspection, describe, correlation, validation, package-check, or report-preview commands. Put required calculations into the two scripts. Once build_report.py prints "Report saved", immediately conclude without another tool call. Your final message MUST be exactly: one short sentence, then the COMPLETE contents of ./workspace/data/report.json as a single fenced json code block. The dashboard relies on this inline copy — never abbreviate or omit fields.
 
 
 1. STAGE & SET UP: Create directories, copy the data, and install the core requirements immediately. Do not assume matplotlib is installed:
@@ -1029,21 +1029,32 @@ for f in files:
         });
         try {
           const downloadUrl = `${API_BASE_URL}/files/environment-${envId}:download?alt=media`;
+          // Snapshot packaging can be slow/async on Google's side — retry for up to ~2.5 min
+          const RETRY_DELAYS_MS = [2000, 4000, 8000, 15000, 20000, 30000, 45000];
+          const MAX_ATTEMPTS = RETRY_DELAYS_MS.length + 1;
           let res: Response | null = null;
-          for (let attempt = 1; attempt <= 5; attempt++) {
+          for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
             res = await fetch(downloadUrl, {
               headers: { "x-goog-api-key": process.env.GEMINI_API_KEY || "" },
             });
+            if (res.ok) break;
+            let attemptBody = "";
+            try {
+              attemptBody = (await res.clone().text()).slice(0, 300);
+            } catch (readErr) {
+              // ignore body read errors
+            }
+            console.log(
+              `[analyze] Snapshot download attempt ${attempt}/${MAX_ATTEMPTS}: HTTP ${res.status} — ${attemptBody}`,
+            );
             if (
-              res.ok ||
-              ![404, 409, 425].includes(res.status) ||
-              attempt === 5
+              ![404, 409, 425, 500, 502, 503].includes(res.status) ||
+              attempt === MAX_ATTEMPTS
             )
               break;
-            console.log(
-              `[analyze] Environment snapshot not ready (attempt ${attempt}/5). Retrying...`,
+            await new Promise((resolve) =>
+              setTimeout(resolve, RETRY_DELAYS_MS[attempt - 1]),
             );
-            await new Promise((resolve) => setTimeout(resolve, attempt * 1000));
           }
 
           if (res?.ok) {
@@ -1269,6 +1280,31 @@ for f in files:
           } else {
             const errBody = res ? await res.text() : "No response received";
             console.error("Failed to download snapshot:", errBody);
+            // Diagnostic: does the environment resource itself still exist?
+            // (distinguishes "wrong/stale env id" from "files endpoint issue")
+            try {
+              const envCheck = await fetch(
+                `${API_BASE_URL}/environments/${envId}`,
+                {
+                  headers: {
+                    "x-goog-api-key": process.env.GEMINI_API_KEY || "",
+                  },
+                },
+              );
+              const envCheckBody = (await envCheck.text()).slice(0, 300);
+              console.log(
+                `[analyze] Diagnostic GET /environments/${envId} → HTTP ${envCheck.status}: ${envCheckBody}`,
+              );
+            } catch (envCheckErr: any) {
+              console.log(
+                `[analyze] Environment diagnostic failed: ${envCheckErr?.message}`,
+              );
+            }
+            if (reportDelivered) {
+              console.log(
+                "[analyze] Snapshot download failed, but the inline report copy was already delivered to the client (charts unavailable this run).",
+              );
+            }
             let displayMessage = `Failed to retrieve files from the analysis environment: ${errBody}`;
             try {
               const parsed = JSON.parse(errBody);
@@ -1293,7 +1329,9 @@ for f in files:
                   "The previous analysis session has expired or the remote environment has been recycled due to inactivity. Please start a fresh analysis session by uploading your CSV files again.";
               }
             }
-            sendError(displayMessage);
+            if (!reportDelivered) {
+              sendError(displayMessage);
+            }
           }
         } catch (err: any) {
           console.error("Error processing snapshot in memory:", err);

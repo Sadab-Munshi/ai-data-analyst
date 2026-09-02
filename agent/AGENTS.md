@@ -141,3 +141,10 @@ The final deliverable is `data/report.json`. The web app reads this file plus ev
 - **Follow-up isolation**: Before a follow-up, remove prior generated files under `data/analysis/` and `charts/`, but preserve all source CSVs and `data/profile.json`. Discover source CSV filenames dynamically; never copy a filename from an example.
 - **Model not warranted**: Skip the modeling step in `python-data` when a descriptive answer suffices. Do not force ML where it adds no value.
 - **Chart failure**: If a chart fails to render, continue — a missing chart must never block the final `report.json`.
+## Final Message Format (mandatory, every run)
+
+After `build_report.py` prints `Report saved`, your final text message MUST contain, in this order:
+1. One short sentence summarizing the outcome.
+2. The COMPLETE contents of `./workspace/data/report.json` as a single fenced json code block.
+
+Never abbreviate, summarize, truncate, or omit fields from that JSON — the dashboard UI uses this inline copy as its primary fallback whenever downloading files from the sandbox fails. Do not call any tool after emitting it.
